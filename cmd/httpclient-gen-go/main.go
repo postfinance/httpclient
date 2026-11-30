@@ -29,6 +29,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"text/template"
@@ -90,7 +91,7 @@ type service struct {
 	InterfaceName string
 }
 
-// nolint: gochecknoglobals
+//nolint:gochecknoglobals // flags
 var (
 	targetPackage string
 	sourcePath    string
@@ -100,7 +101,7 @@ var (
 	force         bool
 )
 
-// nolint: gochecknoinits
+//nolint:gochecknoinits // flag registration
 func init() {
 	flag.StringVar(&targetPackage, "package", "main", "package name for the generated code")
 	flag.StringVar(&sourcePath, "path", ".", "path to scan for services")
@@ -110,7 +111,7 @@ func init() {
 	flag.BoolVar(&force, "force", false, "write file even it already exists")
 }
 
-// nolint: gocognit, gocyclo
+//nolint:gocyclo // CLI entrypoint
 func main() {
 	flag.Parse()
 
@@ -122,48 +123,16 @@ func main() {
 	// get all services
 	fset := token.NewFileSet()
 
-	pkgs, err := parser.ParseDir(fset, sourcePath, nil, parser.AllErrors)
+	files, err := parseDir(fset, sourcePath)
 	if err != nil {
 		log.Fatal(err)
 	}
 
 	services := []service{}
 
-	for _, p := range pkgs {
-		for _, f := range p.Files {
-			for _, d := range f.Decls {
-				if t, ok := d.(*ast.GenDecl); ok {
-					if t.Tok != token.TYPE {
-						continue
-					}
-
-					for _, s := range t.Specs {
-						if ts, ok := s.(*ast.TypeSpec); ok {
-							if _, ok := ts.Type.(*ast.InterfaceType); ok {
-								if !strings.HasSuffix(ts.Name.String(), svcSuffix) {
-									continue
-								}
-
-								name := strings.TrimSuffix(ts.Name.String(), svcSuffix)
-								typeName := fmt.Sprintf("%s.%sImpl", p.Name, name)              // {name}Impl
-								interfaceName := fmt.Sprintf("%s.%s", p.Name, ts.Name.String()) // {name}Service
-
-								if p.Name == targetPackage {
-									typeName = fmt.Sprintf("%sImpl", name)
-									interfaceName = ts.Name.String()
-								}
-
-								services = append(services, service{
-									FieldName:     name,
-									VarName:       strings.ToLower(name),
-									TypeName:      typeName,
-									InterfaceName: interfaceName,
-								})
-							}
-						}
-					}
-				}
-			}
+	for _, f := range files {
+		for _, d := range f.Decls {
+			services = append(services, declServices(d, f.Name.Name)...)
 		}
 	}
 
@@ -175,7 +144,7 @@ func main() {
 	// render template
 	t := template.Must(template.New("Client Type Template").Parse(codeTemplate))
 
-	f, err := os.Create(outputFile)
+	f, err := os.Create(outputFile) //nolint:gosec // path is a CLI flag
 	if err != nil {
 		log.Fatal(errors.Wrapf(err, "could not create output file %s", outputFile))
 	}
@@ -195,10 +164,72 @@ func main() {
 	_ = f.Close()
 
 	// format code and fix imports
-	// nolint: gosec // G204: Subprocess launched with variable
+	//nolint: gosec // G204: Subprocess launched with variable
 	if out, err := exec.Command(goImports, "-w", "-l", outputFile).CombinedOutput(); err != nil {
 		log.Fatal(errors.Wrap(err, string(out)))
 	}
 
 	fmt.Printf("%s generated\n", outputFile)
+}
+
+func declServices(d ast.Decl, pkgName string) []service {
+	t, ok := d.(*ast.GenDecl)
+	if !ok || t.Tok != token.TYPE {
+		return nil
+	}
+
+	var services []service
+
+	for _, s := range t.Specs {
+		ts, ok := s.(*ast.TypeSpec)
+		if !ok {
+			continue
+		}
+
+		if _, ok := ts.Type.(*ast.InterfaceType); !ok || !strings.HasSuffix(ts.Name.String(), svcSuffix) {
+			continue
+		}
+
+		name := strings.TrimSuffix(ts.Name.String(), svcSuffix)
+		typeName := fmt.Sprintf("%s.%sImpl", pkgName, name)              // {name}Impl
+		interfaceName := fmt.Sprintf("%s.%s", pkgName, ts.Name.String()) // {name}Service
+
+		if pkgName == targetPackage {
+			typeName = name + "Impl"
+			interfaceName = ts.Name.String()
+		}
+
+		services = append(services, service{
+			FieldName:     name,
+			VarName:       strings.ToLower(name),
+			TypeName:      typeName,
+			InterfaceName: interfaceName,
+		})
+	}
+
+	return services
+}
+
+func parseDir(fset *token.FileSet, dir string) ([]*ast.File, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+
+	var files []*ast.File
+
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") {
+			continue
+		}
+
+		f, err := parser.ParseFile(fset, filepath.Join(dir, e.Name()), nil, parser.AllErrors)
+		if err != nil {
+			return nil, err
+		}
+
+		files = append(files, f)
+	}
+
+	return files, nil
 }

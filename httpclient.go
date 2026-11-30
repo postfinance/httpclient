@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -83,17 +82,19 @@ type UnmarshalerFunc func(io.Reader, interface{}, string) error
 // QueryOptions adds query options opt to URL u
 // opt has to be a struct tagged according to https://github.com/google/go-querystring
 // e.g.:
-// type options struct {
-//     Page    int    `url:"page,omitempty"`
-//     PerPage int    `url:"per_page,omitempty"`
-//     Search  string `url:"search,omitempty"`
-// }
-// opt := options{1, 10, "name=testHost"}
+//
+//	type options struct {
+//	    Page    int    `url:"page,omitempty"`
+//	    PerPage int    `url:"per_page,omitempty"`
+//	    Search  string `url:"search,omitempty"`
+//	}
+//	opt := options{1, 10, "name=testHost"}
+//
 // ... will be added to URL u as "?page=1&per_page=10&search=name%3DtestHost"
 func QueryOptions(u string, opt interface{}) (string, error) {
 	v := reflect.ValueOf(opt)
 
-	if v.Kind() == reflect.Ptr && v.IsNil() {
+	if v.Kind() == reflect.Pointer && v.IsNil() {
 		return u, nil
 	}
 
@@ -276,12 +277,12 @@ func marshal(w io.Writer, v interface{}, mediaType string) (string, error) {
 }
 
 // MarshalJSON marshal JSON
-func MarshalJSON(w io.Writer, v interface{}, mediaType string) error {
+func MarshalJSON(w io.Writer, v interface{}, _ string) error {
 	return json.NewEncoder(w).Encode(v)
 }
 
 // MarshalYAML marshal JSON
-func MarshalYAML(w io.Writer, v interface{}, mediaType string) error {
+func MarshalYAML(w io.Writer, v interface{}, _ string) error {
 	b, err := yaml.Marshal(v)
 	if err != nil {
 		return err
@@ -367,13 +368,13 @@ func unmarshal(r io.Reader, v interface{}, mediaType string) error {
 }
 
 // UnmarshalJSON unmarshal JSON
-func UnmarshalJSON(r io.Reader, v interface{}, mediaType string) error {
+func UnmarshalJSON(r io.Reader, v interface{}, _ string) error {
 	return json.NewDecoder(r).Decode(v)
 }
 
 // UnmarshalYAML unmarshal YAML
-func UnmarshalYAML(r io.Reader, v interface{}, mediaType string) error {
-	data, err := ioutil.ReadAll(r)
+func UnmarshalYAML(r io.Reader, v interface{}, _ string) error {
+	data, err := io.ReadAll(r)
 	if err != nil {
 		return err
 	}
